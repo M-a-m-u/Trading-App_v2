@@ -1752,6 +1752,10 @@ clip-path: polygon(
 
 <div id="addContainer" class="add-container">
 
+  <select id="existingStockSelect" class="edit-input" style="text-align:left; margin-bottom:4px;" onchange="applySelectedStock()">
+    <option value="">-- Vorhandene Aktie wählen --</option>
+  </select>
+
   <input type="text" id="newName" class="edit-input" list="stockSuggestions" placeholder="Name" style="text-align:left;">
   
   <datalist id="stockSuggestions"></datalist>
@@ -2750,8 +2754,12 @@ function openCashPopup(depot){
 function closePopup(){ document.getElementById("popup").style.display="none"; }
 
 function toggleAdd(){
-  const container=document.getElementById("addContainer");
-  container.style.display=container.style.display==="flex"?"none":"flex";
+  const container = document.getElementById("addContainer");
+  const isOpen = container.style.display === "flex";
+  container.style.display = isOpen ? "none" : "flex";
+  if (!isOpen && typeof updateStockSuggestions === "function") {
+    updateStockSuggestions();
+  }
 }
 
 function toggleUpdate() {
@@ -2790,12 +2798,18 @@ function toggleUpdate() {
 container.innerHTML = "";
 container.style.display = "flex";
 
-// 1. Alle Namen sammeln (Dubletten vermeiden)
-let allNamesSet = new Set();
+// 1. Alle Namen sammeln (Dubletten auch bei Groß-/Kleinschreibung vermeiden)
+let allNamesMap = new Map();
 [appData.depots.A, appData.depots.B, appData.depots.C, appData.depots.D].forEach(dep => {
-  if (dep) dep.forEach(item => allNamesSet.add(item.name.trim()));
+  if (dep) dep.forEach(item => {
+    const clean = item.name.trim();
+    const key = clean.toLowerCase();
+    if (!allNamesMap.has(key)) {
+      allNamesMap.set(key, clean);
+    }
+  });
 });
-let allNames = Array.from(allNamesSet);
+let allNames = Array.from(allNamesMap.values());
 
 // 2. Depot C als Referenz für die Sortierung nehmen (nach Wert: Anzahl * Kurs)
 // Wir erstellen eine Kopie von Depot C und sortieren sie absteigend
@@ -2908,6 +2922,19 @@ function addRow() {
   // Liste der Depots, die wir prüfen wollen
   const depotIds = ["A", "B", "C", "D"];
 
+  // Falls die Aktie schon in irgendeinem Depot existiert, exakt diesen Namen wiederverwenden
+  const nameLower = name.toLowerCase();
+  for (const id of depotIds) {
+    const dep = appData.depots[id];
+    if (dep) {
+      const match = dep.find(s => s.name && s.name.trim().toLowerCase() === nameLower);
+      if (match) {
+        name = match.name.trim();
+        break;
+      }
+    }
+  }
+
   depotIds.forEach(id => {
     const checkbox = document.getElementById("add" + id);
     
@@ -2921,7 +2948,9 @@ function addRow() {
 
       // INTELLIGENTES HINZUFÜGEN:
       // Wir suchen, ob die Aktie im aktuellen Depot schon existiert
-      const existingStock = appData.depots[id].find(s => s.name.toLowerCase() === name.toLowerCase());
+      const existingStock = appData.depots[id].find(
+        s => s.name.trim().toLowerCase() === nameLower
+      );
 
       if (existingStock) {
         // Aktie schon da? Dann nur Anzahl erhöhen und Preis aktualisieren
@@ -2939,6 +2968,8 @@ function addRow() {
   updateAll(); 
 
   // Eingabefelder leeren
+  const select = document.getElementById("existingStockSelect");
+  if (select) select.value = "";
   document.getElementById("newName").value = "";
   document.getElementById("newAmount").value = "";
   document.getElementById("newPrice").value = "";
@@ -2949,31 +2980,74 @@ function addRow() {
   if (typeof updateStockSuggestions === "function") updateStockSuggestions();
 }
   
+function applySelectedStock() {
+  const select = document.getElementById("existingStockSelect");
+  const nameInput = document.getElementById("newName");
+  const priceInput = document.getElementById("newPrice");
+  if (!select || !nameInput) return;
+
+  const chosen = select.value;
+  if (!chosen) return;
+
+  nameInput.value = chosen;
+
+  // Letzten bekannten Kurs aus einem der Depots mit übernehmen
+  if (priceInput) {
+    const key = chosen.toLowerCase();
+    for (const id of ["A", "B", "C", "D"]) {
+      const dep = appData.depots[id];
+      if (dep) {
+        const match = dep.find(s => s.name && s.name.trim().toLowerCase() === key);
+        if (match && !isNaN(match.price)) {
+          priceInput.value = match.price;
+          break;
+        }
+      }
+    }
+  }
+}
   
 function updateStockSuggestions() {
   const list = document.getElementById("stockSuggestions");
-  if (!list) return;
+  const select = document.getElementById("existingStockSelect");
 
-  const allNames = new Set();
+  const uniqueNames = new Map();
   
   // Wir gehen sicher durch alle Depots
   ["A", "B", "C", "D"].forEach(id => {
     if (appData.depots && appData.depots[id]) {
       appData.depots[id].forEach(s => {
-        if (s.name) allNames.add(s.name);
+        if (s.name) {
+          const clean = s.name.trim();
+          const key = clean.toLowerCase();
+          if (!uniqueNames.has(key)) {
+            uniqueNames.set(key, clean);
+          }
+        }
       });
     }
   });
 
-  list.innerHTML = "";
-  // In der Konsole prüfen, ob überhaupt Namen gefunden wurden
-  console.log("Gefundene Aktien für Vorschläge:", Array.from(allNames));
+  const sortedNames = Array.from(uniqueNames.values()).sort((a, b) => a.localeCompare(b, 'de'));
 
-  Array.from(allNames).sort().forEach(name => {
-    const option = document.createElement("option");
-    option.value = name;
-    list.appendChild(option);
-  });
+  if (list) {
+    list.innerHTML = "";
+    sortedNames.forEach(name => {
+      const option = document.createElement("option");
+      option.value = name;
+      list.appendChild(option);
+    });
+  }
+
+  if (select) {
+    select.innerHTML = '<option value="">-- Vorhandene Aktie wählen --</option>';
+    sortedNames.forEach(name => {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.appendChild(option);
+    });
+  }
 }
 
 
@@ -3925,4 +3999,3 @@ document.getElementById("historyCloseBook").addEventListener("click", function (
 </script>
 </body>
 </html>
-
